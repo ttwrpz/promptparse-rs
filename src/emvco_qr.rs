@@ -36,8 +36,14 @@ impl EmvCoQr {
             .cloned()
             .collect();
 
-        let expected = with_crc_tag(&encode(&tags), crc_tag_id, true);
-        self.payload == expected
+        let Ok(payload) = encode(&tags) else {
+            return false;
+        };
+
+        [true, false].into_iter().any(|upper_case| {
+            with_crc_tag(&payload, crc_tag_id, upper_case)
+                .is_ok_and(|expected| self.payload == expected)
+        })
     }
 }
 
@@ -47,29 +53,17 @@ mod tests {
     use crate::tlv::tag;
 
     #[test]
-    fn test_emvco_qr_creation() {
-        let tags = vec![tag("00", "01"), tag("01", "11")];
-        let payload = "000201010111".to_string();
-        let qr = EmvCoQr::new(payload.clone(), tags);
+    fn test_emvco_qr_validation_is_false_when_it_cannot_encode() {
+        let payload = "0002010102116304AD0A".to_string();
+        let qr = EmvCoQr::new(payload.clone(), vec![tag("00", "01"), tag("0", "11")]);
+        assert!(!qr.validate("63"));
 
-        assert_eq!(qr.get_payload(), &payload);
-        assert_eq!(qr.get_tags().len(), 2);
-        assert_eq!(qr.get_tag_value("00", None), Some("01"));
-        assert_eq!(qr.get_tag_value("01", None), Some("11"));
-    }
+        let qr = EmvCoQr::new(payload.clone(), vec![tag("00", "01"), tag("01", "")]);
+        assert!(!qr.validate("63"));
 
-    #[test]
-    fn test_emvco_qr_validation() {
-        let tags = vec![
-            tag("00", "01"),
-            tag("01", "11"),
-            tag("63", "1234"), // This would be the CRC tag
-        ];
-        let payload = "0002010101116304ABCD".to_string(); // Example payload
+        let tags = crate::tlv::decode(&payload).unwrap();
         let qr = EmvCoQr::new(payload, tags);
-
-        // Test validation (need a proper CRC to pass)
-        let result = qr.validate("63");
-        assert!(!result, "Expected invalid CRC to return false");
+        assert!(!qr.validate("063"));
+        assert!(!qr.validate(""));
     }
 }

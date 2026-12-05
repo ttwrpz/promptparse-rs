@@ -26,9 +26,17 @@ const TABLE: [u16; 256] = [
     0x2e93, 0x3eb2, 0x0ed1, 0x1ef0,
 ];
 
-pub fn crc16_xmodem(data: &str, crc: u16) -> u16 {
+/// Calculate CRC-16/XMODEM checksum of provided data
+///
+/// # Arguments
+/// * `data` - Any string, or an array of bytes
+/// * `crc` - Initial CRC value
+///
+/// # Returns
+/// CRC Checksum as number
+pub fn crc16_xmodem(data: impl AsRef<[u8]>, crc: u16) -> u16 {
     let mut crc = crc;
-    for byte in data.bytes() {
+    for &byte in data.as_ref() {
         let n = ((byte as u16) ^ (crc >> 8)) & 0xff;
         crc = TABLE[n as usize] ^ (crc << 8);
     }
@@ -40,16 +48,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_crc16_xmodem() {
-        let data =
-            "00020101021229370016A0000006770101110113006680111111153037645802TH540520.156304";
-        let result = crc16_xmodem(data, 0xffff);
-        assert_eq!(result, 0x42be); // This should match the expected CRC
-    }
-
-    #[test]
-    fn test_crc16_xmodem_empty() {
-        let result = crc16_xmodem("", 0xffff);
-        assert_eq!(result, 0xffff);
+    fn test_crc16_xmodem_bytes() {
+        assert_eq!(crc16_xmodem("", 0xffff), 0xffff);
+        let bytes: &[u8] = &[0x43, 0x61, 0x66, 0xc3, 0xa9];
+        assert_eq!(crc16_xmodem(bytes, 0xffff), 0x8fdf);
+        assert_eq!(
+            crc16_xmodem(vec![0x43, 0x61, 0x66, 0xc3, 0xa9], 0xffff),
+            0x8fdf
+        );
+        assert_eq!(crc16_xmodem(String::from("Café"), 0xffff), 0x8fdf);
     }
 }

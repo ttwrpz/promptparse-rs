@@ -12,17 +12,18 @@ use crate::tlv::{checksum, decode};
 /// # Returns
 /// QR Instance with TLV Tags
 pub fn parse(payload: &str, strict: bool, sub_tags: bool) -> Option<EmvCoQr> {
-    if payload.len() < 5 {
-        return None;
-    }
-
-    if !payload.chars().take(4).all(|c| c.is_ascii_digit()) {
+    if !has_tlv_prefix(payload) {
         return None;
     }
 
     if strict {
-        let expected = payload[payload.len() - 4..].to_uppercase();
-        let calculated = checksum(&payload[..payload.len() - 4], true);
+        let crc_start = payload
+            .char_indices()
+            .rev()
+            .nth(3)
+            .map_or(0, |(idx, _)| idx);
+        let expected = payload[crc_start..].to_uppercase();
+        let calculated = checksum(&payload[..crc_start], true);
         if expected != calculated {
             return None;
         }
@@ -33,22 +34,36 @@ pub fn parse(payload: &str, strict: bool, sub_tags: bool) -> Option<EmvCoQr> {
         return None;
     }
 
+    if strict && tags[tags.len() - 1].length != 4 {
+        return None;
+    }
+
     if sub_tags {
         for tag in &mut tags {
-            if tag.value.len() >= 5 && tag.value.chars().take(4).all(|c| c.is_ascii_digit()) {
-                if let Ok(sub) = decode(&tag.value) {
-                    if sub
-                        .iter()
-                        .all(|val| val.length > 0 && val.length == val.value.len())
-                    {
-                        tag.sub_tags = Some(sub);
-                    }
+            if !has_tlv_prefix(&tag.value) {
+                continue;
+            }
+
+            if let Ok(sub) = decode(&tag.value) {
+                if !sub.is_empty() {
+                    tag.sub_tags = Some(sub);
                 }
             }
         }
     }
 
     Some(EmvCoQr::new(payload.to_string(), tags))
+}
+
+/// Match the upstream pattern `/^\d{4}.+/`
+fn has_tlv_prefix(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    bytes.len() > 4
+        && bytes[..4].iter().all(u8::is_ascii_digit)
+        && value[4..]
+            .chars()
+            .next()
+            .is_some_and(|c| !matches!(c, '\n' | '\r' | '\u{2028}' | '\u{2029}'))
 }
 
 /// Parse barcode data string (BOT Barcode Standard)
@@ -67,43 +82,26 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_parse_valid_payload() {
-        let payload = "000411110104222202043333";
-        let result = parse(payload, false, true).unwrap();
-        assert_eq!(result.get_tags().len(), 3);
+    fn test_parse_payload_ending_in_multibyte_characters() {
+        assert!(parse("0004ทดสอ", true, true).is_none());
+        assert!(parse("0004ทดสอ", false, true).is_some());
+        assert!(parse("0004ทดสอบ", false, true).is_none());
     }
 
     #[test]
-    fn test_parse_invalid_payload() {
-        let payload = "AAAA0000";
-        assert!(parse(payload, false, true).is_none());
-    }
+    fn test_parse_tlv_prefix_gate() {
+        assert!(parse("0001x", false, true).is_some());
+        assert!(parse("0001\n", false, true).is_none());
+        assert!(parse("0001\r", false, true).is_none());
+        assert!(parse("0001\u{2028}", false, true).is_none());
+        assert!(parse("0001\u{2029}", false, true).is_none());
 
-    #[test]
-    fn test_parse_with_strict_mode_valid() {
-        let payload =
-            "00020101021229370016A0000006770101110113006680111111153037645802TH540520.15630442BE";
-        let result = parse(payload, true, true);
-        assert!(result.is_some());
-    }
+        let qr = parse("00050001x", false, true).unwrap();
+        let sub_tags = qr.get_tag("00", None).unwrap().sub_tags.as_ref().unwrap();
+        assert_eq!(sub_tags.len(), 1);
+        assert_eq!(sub_tags[0].value, "x");
 
-    #[test]
-    fn test_parse_with_strict_mode_invalid() {
-        let payload =
-            "00020101021229370016A0000006770101110113006680111111153037645802TH540520.156304FFFF";
-        assert!(parse(payload, true, true).is_none());
-    }
-
-    #[test]
-    fn test_parse_barcode_valid() {
-        let payload = "|099999999999990\r111222333444\r\r0";
-        let result = parse_barcode(payload).unwrap();
-        assert_eq!(result.biller_id, "099999999999990");
-    }
-
-    #[test]
-    fn test_parse_barcode_invalid() {
-        let payload = "invalid barcode";
-        assert!(parse_barcode(payload).is_none());
+        let qr = parse("00050001\n", false, true).unwrap();
+        assert!(qr.get_tag("00", None).unwrap().sub_tags.is_none());
     }
 }

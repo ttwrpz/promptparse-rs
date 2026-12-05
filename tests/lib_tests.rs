@@ -4,8 +4,6 @@ use promptparse::*;
 
 #[test]
 fn test_library_public_api() {
-    // Test that all main functions are accessible from the library root
-
     // Parse functions
     let _parse_fn = parse;
     let _parse_barcode_fn = parse_barcode;
@@ -27,7 +25,6 @@ fn test_library_public_api() {
 fn test_error_types() {
     use promptparse::PromptParseError;
 
-    // Test that error types are properly exposed
     let _error = PromptParseError::InvalidPayload;
     let _error = PromptParseError::InvalidChecksum;
     let _error = PromptParseError::InvalidTlv;
@@ -37,10 +34,9 @@ fn test_error_types() {
 fn test_tlv_operations() {
     use promptparse::{checksum, decode, encode, tag, with_crc_tag};
 
-    // Test basic TLV operations
     let tags = vec![tag("00", "01"), tag("01", "11"), tag("53", "764")];
 
-    let encoded = encode(&tags);
+    let encoded = encode(&tags).unwrap();
     let decoded = decode(&encoded).unwrap();
 
     assert_eq!(decoded.len(), 3);
@@ -56,7 +52,7 @@ fn test_tlv_operations() {
     assert_eq!(crc.len(), 4);
 
     // Test with CRC tag
-    let with_crc = with_crc_tag(&encoded, "63", true);
+    let with_crc = with_crc_tag(&encoded, "63", true).unwrap();
     assert_eq!(with_crc, "00020101021153037646304956E");
 }
 
@@ -66,7 +62,6 @@ fn test_emvco_qr_methods() {
     let tags = decode(payload).unwrap();
     let qr = EmvCoQr::new(payload.to_string(), tags);
 
-    // Test all public methods
     assert_eq!(qr.get_payload(), payload);
     assert_eq!(qr.get_tags().len(), 2);
     assert_eq!(qr.get_tag_value("00", None), Some("01"));
@@ -110,7 +105,6 @@ fn test_bot_barcode_methods() {
 fn test_generate_module_accessibility() {
     use promptparse::generate::*;
 
-    // Test that all generate functions are accessible
     let any_id_config = AnyIdConfig {
         proxy_type: ProxyType::Msisdn,
         target: "0812345678".to_string(),
@@ -162,7 +156,6 @@ fn test_validate_module_accessibility() {
 fn test_proxy_type_enum() {
     use promptparse::generate::ProxyType;
 
-    // Test that all enum variants are accessible
     let _msisdn = ProxyType::Msisdn;
     let _nat_id = ProxyType::NatId;
     let _ewallet_id = ProxyType::EWalletId;
@@ -173,7 +166,6 @@ fn test_proxy_type_enum() {
 fn test_data_structures() {
     use promptparse::validate::{SlipVerifyData, TrueMoneySlipVerifyData};
 
-    // Test that validation result structures are accessible
     let slip_data = SlipVerifyData {
         sending_bank: "014".to_string(),
         trans_ref: "REF123".to_string(),
@@ -189,4 +181,14 @@ fn test_data_structures() {
     assert_eq!(truemoney_data.event_type, "P2P");
     assert_eq!(truemoney_data.transaction_id, "TXN123");
     assert_eq!(truemoney_data.date, "01012024");
+}
+
+#[test]
+fn test_crc16_xmodem_accepts_str_and_bytes() {
+    use promptparse::utils::checksum::crc16_xmodem;
+
+    let from_str = crc16_xmodem("123456789", 0);
+    let from_bytes = crc16_xmodem(&b"123456789"[..], 0);
+    assert_eq!(from_str, from_bytes);
+    assert_eq!(from_str, 0x31C3);
 }

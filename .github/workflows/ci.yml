@@ -67,6 +67,9 @@ jobs:
       - name: Run lib tests
         run: cargo test --test lib_tests --verbose
 
+      - name: Run upstream parity tests
+        run: cargo test --test upstream_parity_tests --verbose
+
       - name: Run examples
         run: cargo run --example basic_usage
 

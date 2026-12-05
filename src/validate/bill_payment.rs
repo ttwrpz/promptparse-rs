@@ -1,4 +1,5 @@
 use crate::parser::parse;
+use crate::utils::amount;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct BillPaymentData {
@@ -41,9 +42,10 @@ pub fn bill_payment(payload: &str) -> Option<BillPaymentData> {
     let ref2 = ppqr.get_tag_value("30", Some("03")).map(|s| s.to_string());
     let ref3 = ppqr.get_tag_value("62", Some("07")).map(|s| s.to_string());
 
-    let amount = ppqr
-        .get_tag_value("54", None)
-        .and_then(|s| s.parse::<f64>().ok());
+    let amount = match ppqr.get_tag_value("54", None) {
+        Some(value) => Some(amount::parse(value)?),
+        None => None,
+    };
 
     Some(BillPaymentData {
         biller_id: biller_id.to_string(),
@@ -57,62 +59,25 @@ pub fn bill_payment(payload: &str) -> Option<BillPaymentData> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::generate::any_id::{any_id as generate_any_id, AnyIdConfig, ProxyType};
-    use crate::generate::bill_payment::{bill_payment as generate_bill_payment, BillPaymentConfig};
 
     #[test]
-    fn test_bill_payment_minimal() {
-        let payload = generate_bill_payment(BillPaymentConfig {
-            biller_id: "0112233445566".to_string(),
-            amount: None,
-            ref1: "CUSTOMER001".to_string(),
-            ref2: None,
-            ref3: None,
-        })
+    fn test_bill_payment_amount() {
+        let result = bill_payment(
+            "00020101021130300016A000000677010112010110201253037645402.55802TH6304E8D9",
+        )
         .unwrap();
-
-        let result = bill_payment(&payload).unwrap();
-        assert_eq!(result.biller_id, "0112233445566");
-        assert_eq!(result.ref1, "CUSTOMER001");
-        assert_eq!(result.ref2, None);
-        assert_eq!(result.ref3, None);
-        assert_eq!(result.amount, None);
+        assert_eq!(result.biller_id, "1");
+        assert_eq!(result.ref1, "2");
+        assert_eq!(result.amount, Some(0.5));
     }
 
     #[test]
-    fn test_bill_payment_complete() {
-        let payload = generate_bill_payment(BillPaymentConfig {
-            biller_id: "0112233445566".to_string(),
-            amount: Some(100.50),
-            ref1: "CUSTOMER001".to_string(),
-            ref2: Some("INV001".to_string()),
-            ref3: Some("SCB".to_string()),
-        })
-        .unwrap();
-
-        let result = bill_payment(&payload).unwrap();
-        assert_eq!(result.biller_id, "0112233445566");
-        assert_eq!(result.ref1, "CUSTOMER001");
-        assert_eq!(result.ref2, Some("INV001".to_string()));
-        assert_eq!(result.ref3, Some("SCB".to_string()));
-        assert_eq!(result.amount, Some(100.50));
-    }
-
-    #[test]
-    fn test_bill_payment_invalid_payload() {
-        assert!(bill_payment("invalid_payload").is_none());
-    }
-
-    #[test]
-    fn test_bill_payment_rejects_any_id() {
-        // An AnyID (Tag 29) payload must not validate as Bill Payment
-        let payload = generate_any_id(AnyIdConfig {
-            proxy_type: ProxyType::Msisdn,
-            target: "0812223333".to_string(),
-            amount: None,
-        })
-        .unwrap();
-
-        assert!(bill_payment(&payload).is_none());
+    fn test_bill_payment_rejects_invalid_amount() {
+        let payloads =
+            ["00020101021130300016A0000006770101120101102012530376454031e35802TH6304B257"];
+        for payload in payloads {
+            assert!(parse(payload, true, true).is_some());
+            assert_eq!(bill_payment(payload), None, "{payload}");
+        }
     }
 }

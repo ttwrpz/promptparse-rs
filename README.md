@@ -8,7 +8,7 @@
 
 No external dependencies & Cross-platform. You can use it anywhere!
 
-This is a Rust port of [maythiwat/promptparse](https://github.com/maythiwat/promptparse)
+This is a Rust port of [maythiwat/promptparse](https://github.com/maythiwat/promptparse), based on version 1.7.1
 
 ## Features
 
@@ -23,7 +23,7 @@ Add this to your `Cargo.toml`:
 
 ```toml
 [dependencies]
-promptparse = "1.2.0"
+promptparse = "2.0.0"
 ```
 
 ## Usage
@@ -56,7 +56,7 @@ fn main() {
     ];
 
     // Set CRC Tag ID '63'
-    let result = with_crc_tag(&encode(&data), "63", true); // Returns "000201010211..."
+    let result = with_crc_tag(&encode(&data).unwrap(), "63", true).unwrap(); // Returns "000201010211..."
 }
 ```
 
@@ -108,7 +108,7 @@ fn main() {
         message: Some("Hello World!".to_string()),
     };
 
-    let payload = true_money(config);
+    let payload = true_money(config).unwrap();
     // TODO: Create QR Code from payload
 }
 ```
@@ -169,19 +169,25 @@ fn main() {
 
 ## Error Handling
 
-The library uses `Result<T, PromptParseError>` for operations that can fail:
+`parse`, `parse_barcode` and the `validate` functions return `Option` and give `None` when the input is not valid.
+
+`decode`, `encode`, `with_crc_tag` and the `generate` functions return `Result<_, PromptParseError>`. `PromptParseError` is `#[non_exhaustive]`, so a `match` needs a wildcard arm.
 
 ```rust
-use promptparse::{parse, PromptParseError};
+use promptparse::generate::{any_id, AnyIdConfig, ProxyType};
+use promptparse::PromptParseError;
 
 fn main() {
-    match parse("invalid_data", true, true) {
-        Some(qr) => {
-            println!("Parsed successfully: {:?}", qr);
-        }
-        None => {
-            println!("Failed to parse QR code");
-        }
+    let config = AnyIdConfig {
+        proxy_type: ProxyType::Msisdn,
+        target: "not-a-number".to_string(),
+        amount: None,
+    };
+
+    match any_id(config) {
+        Ok(payload) => println!("Payload: {payload}"),
+        Err(PromptParseError::InvalidMobileNumber) => println!("Invalid mobile number"),
+        Err(e) => println!("Failed to generate: {e}"),
     }
 }
 ```

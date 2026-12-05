@@ -2,6 +2,7 @@ use std::error::Error;
 use std::fmt;
 
 #[derive(Debug)]
+#[non_exhaustive]
 pub enum PromptParseError {
     InvalidPayload,
     InvalidChecksum,
@@ -12,6 +13,7 @@ pub enum PromptParseError {
     InvalidMobileNumber,
     MissingRequiredField(String),
     InvalidBarcode,
+    InvalidTarget,
     ParseError(String),
     EncodingError(String),
 }
@@ -30,6 +32,7 @@ impl fmt::Display for PromptParseError {
                 write!(f, "Missing required field: {field}")
             }
             PromptParseError::InvalidBarcode => write!(f, "Invalid barcode format"),
+            PromptParseError::InvalidTarget => write!(f, "Invalid target format"),
             PromptParseError::ParseError(msg) => write!(f, "Parse error: {msg}"),
             PromptParseError::EncodingError(msg) => write!(f, "Encoding error: {msg}"),
         }

@@ -20,6 +20,9 @@ test-integration: ## Run integration tests only
 test-lib: ## Run library tests only
 	cargo test --test lib_tests
 
+test-parity: ## Run upstream parity tests only
+	cargo test --test upstream_parity_tests
+
 test-verbose: ## Run tests with verbose output
 	cargo test -- --nocapture
 

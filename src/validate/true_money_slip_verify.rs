@@ -17,10 +17,9 @@ pub struct TrueMoneySlipVerifyData {
 pub fn true_money_slip_verify(payload: &str) -> Option<TrueMoneySlipVerifyData> {
     let ppqr = parse(payload, true, true)?;
 
-    let tag00_val = ppqr.get_tag_value("00", Some("00"))?;
-    let tag01_val = ppqr.get_tag_value("00", Some("01"))?;
-
-    if tag00_val != "01" || tag01_val != "01" {
+    if ppqr.get_tag_value("00", Some("00")) != Some("01")
+        || ppqr.get_tag_value("00", Some("01")) != Some("01")
+    {
         return None;
     }
 
@@ -39,29 +38,44 @@ pub fn true_money_slip_verify(payload: &str) -> Option<TrueMoneySlipVerifyData> 
 mod tests {
     use super::*;
 
-    #[test]
-    fn test_true_money_slip_verify_extraction() {
-        // This is a hypothetical valid TrueMoney slip verify payload
-        // The actual test would need a real payload
-        let event_type = "P2P";
-        let transaction_id = "TXN123456789";
-        let date = "01012024";
-
-        // Create expected result
-        let expected = TrueMoneySlipVerifyData {
+    fn data(event_type: &str, transaction_id: &str, date: &str) -> Option<TrueMoneySlipVerifyData> {
+        Some(TrueMoneySlipVerifyData {
             event_type: event_type.to_string(),
             transaction_id: transaction_id.to_string(),
             date: date.to_string(),
-        };
-
-        assert_eq!(expected.event_type, "P2P");
-        assert_eq!(expected.transaction_id, "TXN123456789");
-        assert_eq!(expected.date, "01012024");
+        })
     }
 
     #[test]
-    fn test_true_money_slip_verify_invalid_format() {
-        let payload = "invalid_payload";
-        assert!(true_money_slip_verify(payload).is_none());
+    fn test_true_money_slip_verify_extraction() {
+        assert_eq!(
+            true_money_slip_verify(
+                "00550002010102010203P2P0320TXN123456789012345670408010120249104521f"
+            ),
+            data("P2P", "TXN12345678901234567", "01012024")
+        );
+    }
+
+    #[test]
+    fn test_true_money_slip_verify_needs_every_marker_and_field() {
+        let payloads = [
+            // Sub tag 01 is "02"
+            "001200020101020291043980",
+            // Sub tag 00 is "02"
+            "00190002020102010203P2P91045b80",
+            "00190002020102020203P2P91045e1f",
+            // No sub tag 00
+            "00310102010203P2P0302TX0408010120249104f79e",
+            // No sub tag 02
+            "00300002010102010302TX0408010120249104d4b5",
+            // No sub tag 03
+            "00310002010102010203P2P040801012024910465f4",
+            // No sub tag 04
+            "00250002010102010203P2P0302TX91045b12",
+        ];
+        for payload in payloads {
+            assert!(parse(payload, true, true).is_some(), "{payload}");
+            assert_eq!(true_money_slip_verify(payload), None, "{payload}");
+        }
     }
 }

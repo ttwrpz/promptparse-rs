@@ -1,4 +1,6 @@
+use crate::generate::require;
 use crate::tlv::{encode, tag, with_crc_tag};
+use crate::Result;
 
 #[derive(Debug, Clone)]
 pub struct TrueMoneySlipVerifyConfig {
@@ -17,7 +19,11 @@ pub struct TrueMoneySlipVerifyConfig {
 /// - Tag 51 does not exist
 /// - Additional tags that are TrueMoney-specific
 /// - CRC checksum are case-sensitive
-pub fn true_money_slip_verify(config: TrueMoneySlipVerifyConfig) -> String {
+pub fn true_money_slip_verify(config: TrueMoneySlipVerifyConfig) -> Result<String> {
+    require(&config.event_type, "event_type")?;
+    require(&config.transaction_id, "transaction_id")?;
+    require(&config.date, "date")?;
+
     let tag00_data = vec![
         tag("00", "01"),
         tag("01", "01"),
@@ -26,41 +32,50 @@ pub fn true_money_slip_verify(config: TrueMoneySlipVerifyConfig) -> String {
         tag("04", &config.date),
     ];
 
-    let payload = vec![tag("00", &encode(&tag00_data))];
+    let payload = vec![tag("00", &encode(&tag00_data)?)];
 
-    with_crc_tag(&encode(&payload), "91", false) // Note: case-sensitive (false)
+    with_crc_tag(&encode(&payload)?, "91", false) // Note: case-sensitive (false)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::error::PromptParseError;
 
-    #[test]
-    fn test_true_money_slip_verify() {
-        let config = TrueMoneySlipVerifyConfig {
-            event_type: "P2P".to_string(),
-            transaction_id: "TXN123456789".to_string(),
-            date: "01012024".to_string(),
-        };
-        let result = true_money_slip_verify(config);
-
-        // Verify it contains the expected components
-        assert!(result.contains("00")); // Main tag
-        assert!(result.contains("91")); // CRC tag
-        assert!(!result.is_empty());
+    fn config(event_type: &str, transaction_id: &str, date: &str) -> TrueMoneySlipVerifyConfig {
+        TrueMoneySlipVerifyConfig {
+            event_type: event_type.to_string(),
+            transaction_id: transaction_id.to_string(),
+            date: date.to_string(),
+        }
     }
 
     #[test]
-    fn test_true_money_slip_verify_structure() {
-        let config = TrueMoneySlipVerifyConfig {
-            event_type: "P2P".to_string(),
-            transaction_id: "TXN123456789".to_string(),
-            date: "31122023".to_string(),
-        };
-        let result = true_money_slip_verify(config);
+    fn test_true_money_slip_verify_matches_upstream() {
+        let result = true_money_slip_verify(config("P2P", "TXN123456789", "01012024")).unwrap();
+        assert_eq!(
+            result,
+            "00470002010102010203P2P0312TXN1234567890408010120249104430c"
+        );
+    }
 
-        // Should start with tag 00 and end with 91 + 04 + CRC
-        assert!(result.starts_with("00"));
-        assert!(result.contains("9104"));
+    #[test]
+    fn test_true_money_slip_verify_rejects_invalid_input() {
+        let cases = [
+            (config("", "TXN123456789", "01012024"), "event_type"),
+            (config("P2P", "", "01012024"), "transaction_id"),
+            (config("P2P", "TXN123456789", ""), "date"),
+        ];
+        for (config, missing) in cases {
+            assert!(matches!(
+                true_money_slip_verify(config),
+                Err(PromptParseError::MissingRequiredField(field)) if field == missing
+            ));
+        }
+
+        assert!(matches!(
+            true_money_slip_verify(config("P2P", &"1".repeat(70), "01012024")),
+            Err(PromptParseError::InvalidTlv)
+        ));
     }
 }

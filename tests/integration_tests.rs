@@ -1,4 +1,5 @@
 use promptparse::{
+    checksum, decode,
     generate::{
         any_id, bill_payment, bot_barcode, slip_verify, true_money, true_money_slip_verify,
     },
@@ -6,7 +7,7 @@ use promptparse::{
         AnyIdConfig, BillPaymentConfig, BotBarcodeConfig, ProxyType, SlipVerifyConfig,
         TrueMoneyConfig, TrueMoneySlipVerifyConfig,
     },
-    parse, parse_barcode, validate,
+    parse, parse_barcode, tag, validate, with_crc_tag, PromptParseError,
 };
 
 #[test]
@@ -78,7 +79,7 @@ fn test_generate_slip_verify() {
         sending_bank: "002".to_string(),
         trans_ref: "0002123123121200011".to_string(),
     };
-    let result = slip_verify(config);
+    let result = slip_verify(config).unwrap();
     assert_eq!(
         result,
         "004000060000010103002021900021231231212000115102TH91049C30"
@@ -92,7 +93,7 @@ fn test_generate_true_money_qr() {
         amount: None,
         message: None,
     };
-    let result = true_money(config);
+    let result = true_money(config).unwrap();
     assert_eq!(
         result,
         "00020101021129390016A000000677010111031514000080111111153037645802TH63047C0F"
@@ -106,7 +107,7 @@ fn test_generate_true_money_qr_with_amount_and_message() {
         amount: Some(10.05),
         message: Some("Hello World!".to_string()),
     };
-    let result = true_money(config);
+    let result = true_money(config).unwrap();
     assert_eq!(result, "00020101021229390016A000000677010111031514000080111111153037645802TH540510.05814800480065006C006C006F00200057006F0072006C006400216304F5A2");
 }
 
@@ -131,7 +132,7 @@ fn test_generate_bot_barcode() {
         ref2: None,
         amount: None,
     };
-    let result = bot_barcode(config);
+    let result = bot_barcode(config).unwrap();
     assert_eq!(result, "|099999999999990\r111222333444\r\r0");
 }
 
@@ -143,7 +144,7 @@ fn test_generate_bot_barcode_with_ref2_and_amount() {
         ref2: Some("670429".to_string()),
         amount: Some(3649.22),
     };
-    let result = bot_barcode(config);
+    let result = bot_barcode(config).unwrap();
     assert_eq!(result, "|099400016550100\r123456789012\r670429\r364922");
 }
 
@@ -203,9 +204,8 @@ fn test_generate_true_money_slip_verify() {
         transaction_id: "TXN123456789".to_string(),
         date: "01012024".to_string(),
     };
-    let result = true_money_slip_verify(config);
+    let result = true_money_slip_verify(config).unwrap();
 
-    // Should contain the basic structure
     assert!(result.contains("00"));
     assert!(result.contains("91"));
     assert!(!result.is_empty());
@@ -242,7 +242,6 @@ fn test_parse_with_sub_tags() {
     let payload = "00020101021229370016A0000006770101110113006680111111153037645802TH63041DCF";
     let result = parse(payload, false, true).unwrap();
 
-    // Should be able to access sub-tags
     assert_eq!(
         result.get_tag_value("29", Some("00")).unwrap(),
         "A000000677010111"
@@ -258,7 +257,6 @@ fn test_parse_without_sub_tags() {
     let payload = "00020101021229370016A0000006770101110113006680111111153037645802TH63041DCF";
     let result = parse(payload, false, false).unwrap();
 
-    // Should still be able to access main tags
     assert_eq!(result.get_tag_value("00", None).unwrap(), "01");
     assert_eq!(result.get_tag_value("01", None).unwrap(), "12"); // This should be "12" when amount is present
 
@@ -274,13 +272,12 @@ fn test_true_money_with_message_encoding() {
         amount: None,
         message: Some("Test".to_string()),
     };
-    let result = true_money(config);
+    let result = true_money(config).unwrap();
     assert!(result.contains("81160054006500730074"));
 }
 
 #[test]
 fn test_bot_barcode_round_trip() {
-    // Test that we can generate a BOT barcode and then parse it back
     let config = BotBarcodeConfig {
         biller_id: "123456789012345".to_string(),
         ref1: "REF123".to_string(),
@@ -288,7 +285,7 @@ fn test_bot_barcode_round_trip() {
         amount: Some(99.99),
     };
 
-    let barcode_str = bot_barcode(config);
+    let barcode_str = bot_barcode(config).unwrap();
     let parsed_barcode = parse_barcode(&barcode_str).unwrap();
 
     assert_eq!(parsed_barcode.biller_id, "123456789012345");
@@ -299,7 +296,6 @@ fn test_bot_barcode_round_trip() {
 
 #[test]
 fn test_checksum_validation() {
-    // Test that checksums are properly validated
     let valid_payload =
         "00020101021129370016A0000006770101110113006681222333353037645802TH63041DCF";
     assert!(parse(valid_payload, true, true).is_some());
@@ -326,6 +322,21 @@ fn test_validate_any_id_msisdn() {
 }
 
 #[test]
+fn test_validate_any_id_msisdn_no_amount() {
+    let payload = any_id(AnyIdConfig {
+        proxy_type: ProxyType::Msisdn,
+        target: "0812223333".to_string(),
+        amount: None,
+    })
+    .unwrap();
+
+    let result = validate::any_id(&payload).unwrap();
+    assert_eq!(result.r#type, ProxyType::Msisdn);
+    assert_eq!(result.target, "0812223333");
+    assert_eq!(result.amount, None);
+}
+
+#[test]
 fn test_validate_any_id_natid() {
     let payload = any_id(AnyIdConfig {
         proxy_type: ProxyType::NatId,
@@ -338,6 +349,13 @@ fn test_validate_any_id_natid() {
     assert_eq!(result.r#type, ProxyType::NatId);
     assert_eq!(result.target, "1234567890123");
     assert_eq!(result.amount, None);
+}
+
+#[test]
+fn test_validate_any_id_invalid_slip_verify_payload() {
+    assert!(
+        validate::any_id("004000060000010103002021900021231231212000115102TH91049C30").is_none()
+    );
 }
 
 #[test]
@@ -394,6 +412,25 @@ fn test_validate_bill_payment_complete() {
 }
 
 #[test]
+fn test_validate_bill_payment_with_ref2_ref3_and_amount() {
+    let payload = bill_payment(BillPaymentConfig {
+        biller_id: "0112233445566".to_string(),
+        amount: Some(250.0),
+        ref1: "CUSTOMER001".to_string(),
+        ref2: Some("INV001".to_string()),
+        ref3: Some("SCB".to_string()),
+    })
+    .unwrap();
+
+    let result = validate::bill_payment(&payload).unwrap();
+    assert_eq!(result.biller_id, "0112233445566");
+    assert_eq!(result.ref1, "CUSTOMER001");
+    assert_eq!(result.ref2, Some("INV001".to_string()));
+    assert_eq!(result.ref3, Some("SCB".to_string()));
+    assert_eq!(result.amount, Some(250.0));
+}
+
+#[test]
 fn test_validate_bill_payment_invalid() {
     let payload = any_id(AnyIdConfig {
         proxy_type: ProxyType::Msisdn,
@@ -404,4 +441,109 @@ fn test_validate_bill_payment_invalid() {
 
     // An AnyID payload must not validate as Bill Payment
     assert!(validate::bill_payment(&payload).is_none());
+}
+
+#[test]
+fn test_checksum_of_utf8_string_2_byte_3_byte_and_4_byte_sequences() {
+    assert_eq!(checksum("Café", true), "8FDF");
+    assert_eq!(checksum("ร้านทดสอบ", true), "1EA0");
+    assert_eq!(checksum("a\u{1F600}b", true), "BF6B");
+}
+
+#[test]
+fn test_checksum_of_string_with_unpaired_surrogate() {
+    assert_eq!(checksum("lone\u{FFFD}x", true), "64F6");
+}
+
+#[test]
+fn test_parse_payload_strict_with_utf8_merchant_name() {
+    let payload = "00020101021129370016A0000006770101110113006681222333353037645802TH5909ร้านทดสอบ6007กรุงเทพ63048A01";
+
+    let qr = parse(payload, true, true).unwrap();
+    assert_eq!(qr.get_tag_value("59", None), Some("ร้านทดสอบ"));
+    assert_eq!(qr.get_tag_value("60", None), Some("กรุงเทพ"));
+    assert_eq!(qr.get_tag_value("63", None), Some("8A01"));
+    let tampered = format!("{}FFFF", &payload[..payload.len() - 4]);
+    assert!(parse(&tampered, true, true).is_none());
+}
+
+#[test]
+fn test_parse_bill_payment_with_thai_merchant_name_length_in_characters() {
+    let qr = parse(
+        &with_crc_tag(
+            "00020101021230590016A00000067701011201150999999999999990206REF0010306REF00253037645802TH5905ทดสอบ62070703001",
+            "63",
+            true,
+        )
+        .unwrap(),
+        true,
+        true,
+    )
+    .unwrap();
+    assert_eq!(qr.get_tag_value("30", Some("01")), Some("099999999999999"));
+    assert_eq!(qr.get_tag_value("59", None), Some("ทดสอบ"));
+    assert_eq!(qr.get_tag_value("62", Some("07")), Some("001"));
+}
+
+#[test]
+fn test_length_counts_code_points_not_utf16_code_units() {
+    // '𠀋' is outside the BMP: 1 code point, 2 UTF-16 code units
+    let qr = parse(
+        &with_crc_tag(
+            "00020101021153037645802TH5905𠀋テスト店6008TESTCITY",
+            "63",
+            true,
+        )
+        .unwrap(),
+        true,
+        true,
+    )
+    .unwrap();
+    assert_eq!(qr.get_tag_value("59", None), Some("𠀋テスト店"));
+    assert_eq!(qr.get_tag_value("60", None), Some("TESTCITY"));
+    assert_eq!(tag("59", "𠀋テスト店").length, 5);
+}
+
+#[test]
+fn test_reject_payload_whose_declared_length_runs_past_the_end() {
+    // valid CRC over the raw string, but tag 60 declares 20 where only 16 remain
+    assert!(parse(
+        &with_crc_tag(
+            "00020101021153037645802TH5909FAKE SHOP6020TESTCITY",
+            "63",
+            true
+        )
+        .unwrap(),
+        true,
+        true
+    )
+    .is_none());
+    assert!(parse("000411110104222202103333", false, true).is_none());
+}
+
+#[test]
+fn test_reject_malformed_tlv_header() {
+    assert!(parse("0004111101X4222202043333", false, true).is_none());
+    assert!(parse("000411110104222202", false, true).is_none());
+    assert!(parse("0004111101002222", false, true).is_none());
+    assert!(matches!(
+        decode("0004111101"),
+        Err(PromptParseError::InvalidTlv)
+    ));
+}
+
+#[test]
+fn test_reject_strict_payload_whose_last_tag_is_not_a_4_character_crc() {
+    let body = "000201010211";
+    let crc = checksum(&format!("{body}6304"), true);
+    assert!(parse(&format!("{body}6304{crc}"), true, true).is_some());
+    // CRC matches the last 4 characters, but they sit inside a 6-character tag
+    let head = format!("{body}6206ab");
+    assert!(parse(&format!("{head}{}", checksum(&head, true)), true, true).is_none());
+}
+
+#[test]
+fn test_do_not_attach_sub_tags_when_value_is_not_a_valid_template() {
+    let qr = parse("00020101021259080102ABCD", false, true).unwrap();
+    assert!(qr.get_tag("59", None).unwrap().sub_tags.is_none());
 }

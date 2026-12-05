@@ -51,7 +51,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         amount: Some(25.0),
         message: Some("Coffee money".to_string()),
     };
-    let true_money_qr = true_money(true_money_config);
+    let true_money_qr = true_money(true_money_config)?;
     println!("   Generated QR: {true_money_qr}");
 
     // Example 5: Generate Slip Verify QR
@@ -60,7 +60,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         sending_bank: "014".to_string(),
         trans_ref: "REF123456789".to_string(),
     };
-    let slip_qr = slip_verify(slip_config);
+    let slip_qr = slip_verify(slip_config)?;
     println!("   Generated QR: {slip_qr}");
 
     // Example 6: Generate BOT Barcode
@@ -71,7 +71,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ref2: Some("REF2".to_string()),
         amount: Some(150.0),
     };
-    let bot_code = bot_barcode(bot_config);
+    let bot_code = bot_barcode(bot_config)?;
     println!("   Generated Barcode: {bot_code}");
 
     // Example 7: Parse and convert BOT Barcode

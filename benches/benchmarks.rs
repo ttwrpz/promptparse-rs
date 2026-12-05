@@ -74,7 +74,7 @@ bench!(bench_tlv_encode_decode, {
         tag("53", "764"),
         tag("58", "TH"),
     ];
-    let encoded = encode(&tags);
+    let encoded = encode(&tags).unwrap();
     let _decoded = decode(&encoded);
 });
 

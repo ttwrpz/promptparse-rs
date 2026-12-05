@@ -1,5 +1,6 @@
 use crate::generate::any_id::ProxyType;
 use crate::parser::parse;
+use crate::utils::amount;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct AnyIdData {
@@ -42,13 +43,18 @@ pub fn any_id(payload: &str) -> Option<AnyIdData> {
     })?;
 
     // Normalise MSISDN back to local format (0XXXXXXXXX)
-    if matches!(r#type, ProxyType::Msisdn) && target.len() == 13 && target.starts_with("0066") {
-        target = format!("0{}", &target[target.len() - 9..]);
+    if matches!(r#type, ProxyType::Msisdn)
+        && target.len() == 13
+        && target.starts_with("0066")
+        && target.bytes().all(|b| b.is_ascii_digit())
+    {
+        target = format!("0{}", &target[4..]);
     }
 
-    let amount = ppqr
-        .get_tag_value("54", None)
-        .and_then(|s| s.parse::<f64>().ok());
+    let amount = match ppqr.get_tag_value("54", None) {
+        Some(value) => Some(amount::parse(value)?),
+        None => None,
+    };
 
     Some(AnyIdData {
         r#type,
@@ -60,71 +66,103 @@ pub fn any_id(payload: &str) -> Option<AnyIdData> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::generate::any_id::{any_id as generate_any_id, AnyIdConfig};
-    use crate::generate::bill_payment::{bill_payment as generate_bill_payment, BillPaymentConfig};
+    use crate::tlv::{encode, tag, with_crc_tag};
 
-    #[test]
-    fn test_any_id_msisdn() {
-        let payload = generate_any_id(AnyIdConfig {
-            proxy_type: ProxyType::Msisdn,
-            target: "0812223333".to_string(),
-            amount: None,
-        })
-        .unwrap();
-
-        let result = any_id(&payload).unwrap();
-        assert_eq!(result.r#type, ProxyType::Msisdn);
-        assert_eq!(result.target, "0812223333");
-        assert_eq!(result.amount, None);
+    fn msisdn_payload(target: &str) -> String {
+        let tag29 = encode(&[tag("00", "A000000677010111"), tag("01", target)]).unwrap();
+        with_crc_tag(
+            &encode(&[
+                tag("00", "01"),
+                tag("01", "11"),
+                tag("29", &tag29),
+                tag("53", "764"),
+                tag("58", "TH"),
+            ])
+            .unwrap(),
+            "63",
+            true,
+        )
+        .unwrap()
     }
 
     #[test]
-    fn test_any_id_msisdn_with_amount() {
-        let payload = generate_any_id(AnyIdConfig {
-            proxy_type: ProxyType::Msisdn,
-            target: "0812223333".to_string(),
-            amount: Some(30.0),
-        })
-        .unwrap();
-
-        let result = any_id(&payload).unwrap();
-        assert_eq!(result.r#type, ProxyType::Msisdn);
-        assert_eq!(result.target, "0812223333");
-        assert_eq!(result.amount, Some(30.0));
+    fn test_any_id_msisdn_normalisation_needs_13_digits() {
+        for target in [
+            "0812223333",
+            "0066ทดสอ12345",
+            "0066ท123456",
+            "0066😀1234567",
+            "0066😀12345678",
+        ] {
+            let result = any_id(&msisdn_payload(target)).unwrap();
+            assert_eq!(result.r#type, ProxyType::Msisdn);
+            assert_eq!(result.target, target);
+        }
     }
 
     #[test]
-    fn test_any_id_natid() {
-        let payload = generate_any_id(AnyIdConfig {
-            proxy_type: ProxyType::NatId,
-            target: "1234567890123".to_string(),
-            amount: None,
-        })
-        .unwrap();
-
-        let result = any_id(&payload).unwrap();
-        assert_eq!(result.r#type, ProxyType::NatId);
-        assert_eq!(result.target, "1234567890123");
-        assert_eq!(result.amount, None);
+    fn test_any_id_amount() {
+        let cases = [
+            (
+                "00020101021229370016A000000677010111011300668122233335303764540530.005802TH6304F9BA",
+                30.0,
+            ),
+            (
+                "00020101021229370016A0000006770101110113006681222333353037645402.55802TH6304ABA2",
+                0.5,
+            ),
+            (
+                "00020101021229370016A00000067701011101130066812223333530376454025.5802TH63040D8C",
+                5.0,
+            ),
+            (
+                "00020101021229370016A000000677010111011300668122233335303764540800012.505802TH630453F3",
+                12.5,
+            ),
+            (
+                "00020101021229370016A00000067701011101130066812223333530376454131234567890.125802TH63048AD4",
+                1234567890.12,
+            ),
+        ];
+        for (payload, expected) in cases {
+            let result = any_id(payload).unwrap();
+            assert_eq!(result.target, "0812223333");
+            assert_eq!(result.amount, Some(expected));
+        }
     }
 
     #[test]
-    fn test_any_id_invalid_payload() {
-        assert!(any_id("invalid_payload").is_none());
-    }
+    fn test_any_id_rejects_invalid_amount() {
+        let payloads = [
+            "00020101021129370016A0000006770101110113006681222333353037645406 12.5x5802TH6304B3DA",
+            "00020101021129370016A00000067701011101130066812223333530376454031e35802TH63046451",
+            "00020101021129370016A0000006770101110113006681222333353037645408Infinity5802TH6304021A",
+            "00020101021129370016A0000006770101110113006681222333353037645402-05802TH6304AEE6",
+        ];
+        for payload in payloads {
+            assert!(parse(payload, true, true).is_some());
+            assert_eq!(any_id(payload), None, "{payload}");
+        }
 
-    #[test]
-    fn test_any_id_rejects_bill_payment() {
-        // A Bill Payment (Tag 30) payload must not validate as AnyID
-        let payload = generate_bill_payment(BillPaymentConfig {
-            biller_id: "0112233445566".to_string(),
-            amount: None,
-            ref1: "CUSTOMER001".to_string(),
-            ref2: None,
-            ref3: None,
-        })
-        .unwrap();
-
-        assert!(any_id(&payload).is_none());
+        for amount in ["-1", "1.2.3", ".", "12345678901.12"] {
+            let tag29 =
+                encode(&[tag("00", "A000000677010111"), tag("01", "0066812223333")]).unwrap();
+            let payload = with_crc_tag(
+                &encode(&[
+                    tag("00", "01"),
+                    tag("01", "12"),
+                    tag("29", &tag29),
+                    tag("53", "764"),
+                    tag("54", amount),
+                    tag("58", "TH"),
+                ])
+                .unwrap(),
+                "63",
+                true,
+            )
+            .unwrap();
+            assert!(parse(&payload, true, true).is_some());
+            assert_eq!(any_id(&payload), None, "{amount:?}");
+        }
     }
 }
